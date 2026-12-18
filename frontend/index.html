@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doc Generator</title>
+<style>
+  :root { --bg:#f3f6f8; --ink:#14212b; --muted:#5b6b78; --line:#cfd9e0; --card:#fff; --accent:#0b6e8a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1a22; --ink:#e6eef3; --muted:#92a5b3; --line:#27394a; --card:#16242f; --accent:#5cc3e0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 Georgia, "Times New Roman", serif; }
+  main { max-width:820px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:2rem; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 28px; }
+  .drop { background:var(--card); border:2px dashed var(--line); border-radius:6px; padding:28px; text-align:center; }
+  .drop input { margin-top:10px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:4px; padding:12px 22px; font:inherit; cursor:pointer; margin-top:16px; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); margin:0 8px 0 0; padding:6px 12px; font-size:.9rem; }
+  button:disabled { opacity:.5; }
+  button:focus-visible, input:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  section { margin-top:36px; }
+  h2 { font-size:1.2rem; border-bottom:1px solid var(--line); padding-bottom:6px; }
+  pre { background:var(--card); border:1px solid var(--line); padding:14px; overflow-x:auto; font-size:.85rem; border-radius:4px; white-space:pre-wrap; }
+  .fn { margin:0 0 10px; } .fn b { font-family:ui-monospace, Menlo, monospace; font-size:.9rem; }
+  #msg { margin-top:14px; color:var(--muted); }
+  #diagram { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:12px; overflow-x:auto; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Document your code</h1>
+  <p class="sub">Upload Python files or a .zip project. Get comments, a README, API docs and a diagram.</p>
+
+  <div class="drop">
+    <label for="files">Choose .py files or a .zip</label><br>
+    <input id="files" type="file" multiple accept=".py,.zip">
+    <br><button id="go">Generate documentation</button>
+    <div id="msg" role="status"></div>
+  </div>
+
+  <div id="out" class="hidden">
+    <section><h2>README</h2>
+      <button class="ghost" onclick="dl('README.md', S.readme)">Download README.md</button>
+      <pre id="readme"></pre></section>
+    <section><h2>API documentation</h2>
+      <button class="ghost" onclick="dl('API.md', S.api_docs)">Download API.md</button>
+      <pre id="api"></pre></section>
+    <section><h2>Architecture diagram</h2><div id="diagram"></div></section>
+    <section><h2>Functions and documented code</h2><div id="funcs"></div></section>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({ startOnLoad:false });
+  let S = null;
+  const $ = id => document.getElementById(id);
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+  function dl(name, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], {type:'text/plain'}));
+    a.download = name; a.click();
+  }
+
+  $('go').onclick = async () => {
+    const files = $('files').files;
+    if (!files.length) { $('msg').textContent = 'Choose at least one .py or .zip file first.'; return; }
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    $('go').disabled = true; $('msg').textContent = 'Generating. This can take a minute for large projects.';
+    try {
+      const r = await fetch('/api/generate', { method:'POST', body:fd });
+      S = await r.json();
+      if (S.error) { $('msg').textContent = S.error; return; }
+      $('readme').textContent = S.readme;
+      $('api').textContent = S.api_docs;
+      const { svg } = await mermaid.render('d1', S.mermaid);
+      $('diagram').innerHTML = svg;
+      $('funcs').innerHTML = S.files.map((f, i) => f.error ? `<p>${esc(f.file)}: ${esc(f.error)}</p>` : `
+        <h3>${esc(f.file)}</h3>
+        ${f.functions.map(x => `<p class="fn"><b>${esc(x.name)}()</b><br>${esc(x.doc)}</p>`).join('')}
+        <button class="ghost" onclick="dl('${esc(f.file.split('/').pop())}', S.files[${i}].documented_source)">Download commented file</button>
+        <pre>${esc(f.documented_source)}</pre>`).join('');
+      $('out').classList.remove('hidden');
+      $('msg').textContent = 'Done.';
+    } catch (e) { $('msg').textContent = 'Something went wrong: ' + e.message; }
+    finally { $('go').disabled = false; }
+  };
+</script>
+</body>
+</html>
